@@ -155,7 +155,7 @@ The Windows installer workflow now has separate engineering and production-relea
 - A semantic version tag (`vMAJOR.MINOR.PATCH`) reachable from `main` enters the protected `production-release` GitHub environment.
 - The release job requires six protected environment secrets: three for Windows Authenticode signing and publisher pinning, and three for the separate Tauri updater keypair. It embeds the updater public key into the desktop build, signs the desktop executable and Core Service, builds the NSIS updater artifact, Authenticode-signs and verifies the final installer, then creates a version-bound Tauri signature and publishes the installer, signature, checksum, and latest.json manifest together.
 
-**The production release path remains inactive until the owner configures the protected `production-release` environment and all six documented secrets.** Missing or invalid signing inputs fail closed before publishing. Never use an unsigned engineering artifact as a production release.
+**The production release path remains inactive until the owner configures the protected `production-release` environment and all six protected secrets.** Missing or invalid signing inputs fail closed before publishing. Never use an unsigned engineering artifact as a production release.
 
 Even after signing is configured, a clean Windows VM must complete the signed update round trip and recovery checks before claiming production acceptance. See [Windows code-signing identity and release pipeline](docs/WINDOWS-CODE-SIGNING.md), [Production updates](docs/PRODUCTION-UPDATES.md), and the [Production readiness acceptance checklist](docs/PRODUCTION-READINESS-ACCEPTANCE.md).
 
