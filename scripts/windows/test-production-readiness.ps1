@@ -1,8 +1,24 @@
 param([switch]$SelfTest)
 $ErrorActionPreference = "Stop"
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
-function Assert-Contract { param([bool]$Condition,[string]$Message) if (-not $Condition) { throw "Production readiness contract failed: $Message" } }
-function Read-RepoFile { param([string]$RelativePath) $path=Join-Path $repoRoot $RelativePath; if(-not(Test-Path -LiteralPath $path -PathType Leaf)){throw "Required production file is missing: $RelativePath"}; return Get-Content -LiteralPath $path -Raw }
+function Assert-Contract {
+    param(
+        [bool]$Condition,
+        [string]$Message
+    )
+    if (-not $Condition) {
+        throw "Production readiness contract failed: $Message"
+    }
+}
+
+function Read-RepoFile {
+    param([string]$RelativePath)
+    $path = Join-Path $repoRoot $RelativePath
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        throw "Required production file is missing: $RelativePath"
+    }
+    return Get-Content -LiteralPath $path -Raw
+}
 $workflow=Read-RepoFile ".github/workflows/windows-installer.yml"
 $desktop=Read-RepoFile "src-tauri/src/lib.rs"
 $config=Get-Content -LiteralPath (Join-Path $repoRoot "src-tauri/tauri.release.conf.json") -Raw | ConvertFrom-Json
