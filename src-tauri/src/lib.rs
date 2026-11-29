@@ -5,6 +5,7 @@ use serde_json::Value;
 use keyring::Entry;
 use std::{io::{self, BufRead, BufReader, Write}, net::{SocketAddr, TcpStream}, process::{Command, Stdio}, thread, time::{Duration, Instant}};
 use tauri::Manager;
+use tauri_plugin_updater::UpdaterExt;
 use zeroize::{Zeroize, Zeroizing};
 const CORE_URL: &str = "http://127.0.0.1:47821";
 #[derive(Debug, Serialize, Deserialize)]
@@ -721,14 +722,116 @@ fn ipc_secret_delete(app: tauri::AppHandle, website_id: String, name: String) ->
     )
 }
 
+
+
+// Production updates use Tauri's mandatory Ed25519 updater signatures. The public
+// key is injected only by the protected release workflow; engineering builds
+// deliberately expose an unavailable state rather than accepting unsigned updates.
+#[derive(Default)]
+struct PendingUpdate(std::sync::Mutex<Option<tauri_plugin_updater::Update>>);
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateMetadata {
+    version: String,
+    current_version: String,
+    date: Option<String>,
+    body: Option<String>,
+}
+
+#[derive(serde::Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct UpdateProgress {
+    downloaded: u64,
+    content_length: Option<u64>,
+    finished: bool,
+}
+
+#[tauri::command]
+async fn check_for_updates(
+    app: tauri::AppHandle,
+    pending: tauri::State<'_, PendingUpdate>,
+) -> Result<Option<UpdateMetadata>, String> {
+    if option_env!("WEBDYNAMITE_UPDATER_PUBLIC_KEY")
+        .filter(|key| !key.trim().is_empty())
+        .is_none()
+    {
+        return Err("Secure updates are unavailable in this engineering build. Install a signed production release to receive updates.".into());
+    }
+
+    let updater = app.updater_builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|error| format!("Could not initialize the secure updater: {error}"))?;
+    let update = updater.check().await
+        .map_err(|error| format!("Update check failed: {error}"))?;
+
+    let Some(update) = update else {
+        return Ok(None);
+    };
+
+    let metadata = UpdateMetadata {
+        version: update.version.clone(),
+        current_version: update.current_version.clone(),
+        date: update.date.map(|date| date.to_string()),
+        body: update.body.clone(),
+    };
+    let mut slot = pending.0.lock()
+        .map_err(|_| "The pending update state is unavailable.".to_string())?;
+    *slot = Some(update);
+    Ok(Some(metadata))
+}
+
+#[tauri::command]
+async fn install_app_update(
+    pending: tauri::State<'_, PendingUpdate>,
+    on_event: tauri::ipc::Channel<UpdateProgress>,
+) -> Result<(), String> {
+    let update = pending.0.lock()
+        .map_err(|_| "The pending update state is unavailable.".to_string())?
+        .take()
+        .ok_or_else(|| "Check for an update before starting installation.".to_string())?;
+
+    let downloaded = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let progress_counter = downloaded.clone();
+    let finish_counter = downloaded.clone();
+    update.download_and_install(
+        move |chunk_length, content_length| {
+            let total = progress_counter.fetch_add(chunk_length as u64, std::sync::atomic::Ordering::Relaxed)
+                .saturating_add(chunk_length as u64);
+            let _ = on_event.send(UpdateProgress {
+                downloaded: total,
+                content_length: content_length.map(|length| length as u64),
+                finished: false,
+            });
+        },
+        move || {
+            let _ = on_event.send(UpdateProgress {
+                downloaded: finish_counter.load(std::sync::atomic::Ordering::Relaxed),
+                content_length: None,
+                finished: true,
+            });
+        },
+    ).await.map_err(|error| format!("The signed update could not be installed: {error}"))?;
+
+    // On Windows the NSIS updater exits the application when it launches the
+    // installer. It verifies the Tauri signature before invoking installation.
+    Ok(())
+}
+
 #[cfg_attr(mobile,tauri::mobile_entry_point)]
 pub fn run(){
  let app = tauri::Builder::default()
  .setup(|app| {
   start_core_service(app.handle())?;
+  app.manage(PendingUpdate::default());
+  if let Some(public_key) = option_env!("WEBDYNAMITE_UPDATER_PUBLIC_KEY")
+      .filter(|key| !key.trim().is_empty()) {
+      app.handle().plugin(tauri_plugin_updater::Builder::new().pubkey(public_key).build())?;
+  }
   Ok(())
  })
- .invoke_handler(tauri::generate_handler![core_service_token,save_database_credential,get_database_credential,delete_database_credential,core_health,list_websites,create_website,website_action,runtime_preflight,website_logs,delete_website,list_domains,create_domain,delete_domain,diagnose_domain,list_public_domains,create_public_domain,delete_public_domain,export_caddyfile,proxy_status,proxy_tls_check,proxy_tls_details,proxy_tls_history,proxy_tls_monitoring,save_proxy_tls_monitoring,proxy_tls_alerts,acknowledge_proxy_tls_alert,hosting_recovery_events,proxy_action,networking_status,monitoring_metrics,website_health_check,website_health_history,health_report,website_health_alerts,acknowledge_website_health_alert,set_lan_access,list_databases,create_database,delete_database,test_database,sqlite_database_connection_url,query_database,list_mysql_connections,create_mysql_connection,delete_mysql_connection,test_mysql_connection,provision_mysql_database,provision_mysql_user,query_mysql_connection,list_postgres_connections,create_postgres_connection,delete_postgres_connection,test_postgres_connection,provision_postgres_database,provision_postgres_role,query_postgres_connection,export_database,import_database,website_storage_usage,list_website_files,read_website_file,write_website_file,upload_website_file,download_website_file,download_website_archive,extract_website_archive,create_website_directory,rename_website_file,preview_website_folder_delete,delete_website_file,list_runtime_profiles,save_runtime_profile,delete_runtime_profile,list_website_environment,save_website_environment,save_website_environment_batch,delete_website_environment,delete_website_environment_batch,list_build_profiles,save_build_profile,run_build,deploy_website,list_build_runs,git_repository_status,git_fetch,git_pull,list_deployment_releases,create_deployment_release,rollback_deployment_release,delete_deployment_release,list_tunnels,tunnel_action,backup_storage_summary,preview_backup_retention,get_backup_schedule,save_backup_schedule,list_backups,create_backup,verify_backup,preview_backup_restore,restore_backup,delete_backup,get_app_settings,save_app_settings,diagnostics_report,recover_website_states,ipc_secret_status,ipc_secret_put,ipc_secret_delete])
+ .invoke_handler(tauri::generate_handler![core_service_token,save_database_credential,get_database_credential,delete_database_credential,core_health,list_websites,create_website,website_action,runtime_preflight,website_logs,delete_website,list_domains,create_domain,delete_domain,diagnose_domain,list_public_domains,create_public_domain,delete_public_domain,export_caddyfile,proxy_status,proxy_tls_check,proxy_tls_details,proxy_tls_history,proxy_tls_monitoring,save_proxy_tls_monitoring,proxy_tls_alerts,acknowledge_proxy_tls_alert,hosting_recovery_events,proxy_action,networking_status,monitoring_metrics,website_health_check,website_health_history,health_report,website_health_alerts,acknowledge_website_health_alert,set_lan_access,list_databases,create_database,delete_database,test_database,sqlite_database_connection_url,query_database,list_mysql_connections,create_mysql_connection,delete_mysql_connection,test_mysql_connection,provision_mysql_database,provision_mysql_user,query_mysql_connection,list_postgres_connections,create_postgres_connection,delete_postgres_connection,test_postgres_connection,provision_postgres_database,provision_postgres_role,query_postgres_connection,export_database,import_database,website_storage_usage,list_website_files,read_website_file,write_website_file,upload_website_file,download_website_file,download_website_archive,extract_website_archive,create_website_directory,rename_website_file,preview_website_folder_delete,delete_website_file,list_runtime_profiles,save_runtime_profile,delete_runtime_profile,list_website_environment,save_website_environment,save_website_environment_batch,delete_website_environment,delete_website_environment_batch,list_build_profiles,save_build_profile,run_build,deploy_website,list_build_runs,git_repository_status,git_fetch,git_pull,list_deployment_releases,create_deployment_release,rollback_deployment_release,delete_deployment_release,list_tunnels,tunnel_action,backup_storage_summary,preview_backup_retention,get_backup_schedule,save_backup_schedule,list_backups,create_backup,verify_backup,preview_backup_restore,restore_backup,delete_backup,get_app_settings,save_app_settings,diagnostics_report,recover_website_states,ipc_secret_status,ipc_secret_put,ipc_secret_delete,check_for_updates,install_app_update])
  .build(tauri::generate_context!())
  .expect("error while building WebDynamite");
  app.run(|_, _| {});

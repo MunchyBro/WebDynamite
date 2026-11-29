@@ -150,7 +150,7 @@ jobs:
       - name: Build Core Service
         run: cargo build --release --manifest-path core-service/Cargo.toml
       - name: Build desktop executable without bundling
-        run: npm run tauri -- build --no-bundle
+        run: npm run tauri -- build --no-bundle --config src-tauri/tauri.release.conf.json
       - name: Sign desktop and Core Service executables
         shell: pwsh
         env:
