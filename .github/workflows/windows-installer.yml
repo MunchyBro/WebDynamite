@@ -115,6 +115,28 @@ jobs:
           }
           git merge-base --is-ancestor $env:GITHUB_SHA origin/main
           if ($LASTEXITCODE -ne 0) { throw "Refusing to release a tag that is not reachable from main." }
+      - name: Set release version from the validated tag
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          npm version --no-git-tag-version --allow-same-version $version
+          if ($LASTEXITCODE -ne 0) { throw "Could not set the frontend package version to $version." }
+          $configPath = "src-tauri/tauri.conf.json"
+          $config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+          $config.version = $version
+          $config | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $configPath -Encoding utf8
+      - name: Require protected updater signing inputs
+        shell: pwsh
+        env:
+          WEBDYNAMITE_TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.WEBDYNAMITE_TAURI_SIGNING_PRIVATE_KEY }}
+          WEBDYNAMITE_TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.WEBDYNAMITE_TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          WEBDYNAMITE_UPDATER_PUBLIC_KEY: ${{ secrets.WEBDYNAMITE_UPDATER_PUBLIC_KEY }}
+        run: |
+          foreach ($name in @("WEBDYNAMITE_TAURI_SIGNING_PRIVATE_KEY", "WEBDYNAMITE_TAURI_SIGNING_PRIVATE_KEY_PASSWORD", "WEBDYNAMITE_UPDATER_PUBLIC_KEY")) {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
+              throw "Protected updater signing input $name is not configured. No release artifact will be published."
+            }
+          }
       - name: Require protected signing inputs
         shell: pwsh
         env:
@@ -150,7 +172,7 @@ jobs:
       - name: Build Core Service
         run: cargo build --release --manifest-path core-service/Cargo.toml
       - name: Build desktop executable without bundling
-        run: npm run tauri -- build --no-bundle
+        run: npm run tauri -- build --no-bundle --config src-tauri/tauri.release.conf.json
       - name: Sign desktop and Core Service executables
         shell: pwsh
         env:
@@ -161,8 +183,13 @@ jobs:
           $desktop = Join-Path (Get-Location) "src-tauri/target/release/webdynamite.exe"
           $service = Join-Path (Get-Location) "target/release/webdynamite-core.exe"
           ./scripts/windows/sign-release-artifacts.ps1 -Mode Sign -Paths @($desktop, $service)
-      - name: Build NSIS installer from signed executables
-        run: npm run tauri -- build --bundles nsis
+      - name: Build NSIS installer from signed executables with updater artifacts
+        shell: pwsh
+        env:
+          WEBDYNAMITE_UPDATER_PUBLIC_KEY: ${{ secrets.WEBDYNAMITE_UPDATER_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.WEBDYNAMITE_TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.WEBDYNAMITE_TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npm run tauri -- build --bundles nsis --config src-tauri/tauri.release.conf.json
       - name: Locate and sign final NSIS installer
         id: sign-installer
         shell: pwsh
@@ -184,17 +211,47 @@ jobs:
           $service = Join-Path (Get-Location) "target/release/webdynamite-core.exe"
           $installer = "${{ steps.sign-installer.outputs.installer }}"
           ./scripts/windows/sign-release-artifacts.ps1 -Mode Verify -Paths @($desktop, $service, $installer)
-      - name: Generate release checksums
+      - name: Re-sign final Authenticode installer with version-bound Tauri updater signature
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.WEBDYNAMITE_TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.WEBDYNAMITE_TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          INSTALLER_PATH: ${{ steps.sign-installer.outputs.installer }}
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          npm run tauri -- signer sign --app-version $version "$env:INSTALLER_PATH"
+          if ($LASTEXITCODE -ne 0) { throw "Could not create a version-bound Tauri updater signature." }
+          $signaturePath = "$env:INSTALLER_PATH.sig"
+          if (-not (Test-Path -LiteralPath $signaturePath) -or (Get-Item -LiteralPath $signaturePath).Length -eq 0) {
+            throw "Tauri updater signature was not produced for the final Authenticode-signed installer."
+          }
+      - name: Generate signed update manifest and release checksums
         shell: pwsh
         env:
           INSTALLER_PATH: ${{ steps.sign-installer.outputs.installer }}
         run: |
+          $signaturePath = "$env:INSTALLER_PATH.sig"
+          $signature = (Get-Content -LiteralPath $signaturePath -Raw).Trim()
+          $installerName = Split-Path -Leaf $env:INSTALLER_PATH
+          $assetUrl = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:GITHUB_REF_NAME/$installerName"
+          $manifest = @{
+            version = $env:GITHUB_REF_NAME
+            notes = "WebDynamite $env:GITHUB_REF_NAME"
+            pub_date = (Get-Date).ToUniversalTime().ToString("o")
+            platforms = @{
+              "windows-x86_64" = @{
+                signature = $signature
+                url = $assetUrl
+              }
+            }
+          } | ConvertTo-Json -Depth 6
+          Set-Content -LiteralPath latest.json -Value $manifest -Encoding utf8
           $hash = (Get-FileHash -LiteralPath $env:INSTALLER_PATH -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $(Split-Path -Leaf $env:INSTALLER_PATH)" | Set-Content -LiteralPath SHA256SUMS.txt -Encoding ascii
-      - name: Publish verified GitHub Release
+          "$hash  $installerName" | Set-Content -LiteralPath SHA256SUMS.txt -Encoding ascii
+      - name: Publish verified GitHub Release and updater manifest
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           INSTALLER_PATH: ${{ steps.sign-installer.outputs.installer }}
         run: |
-          gh release create "$env:GITHUB_REF_NAME" "$env:INSTALLER_PATH" "SHA256SUMS.txt" --verify-tag --generate-notes
+          gh release create "$env:GITHUB_REF_NAME" "$env:INSTALLER_PATH" "$env:INSTALLER_PATH.sig" "SHA256SUMS.txt" "latest.json" --verify-tag --generate-notes
