@@ -2,6 +2,9 @@
 ; Unsigned engineering installers keep the desktop app usable but never activate SCM.
 
 !define WEBDYNAMITE_HOOK_DIR "${__FILEDIR__}"
+; Tauri's default NSIS bootstrapper is 32-bit. Use Sysnative to launch 64-bit
+; Windows PowerShell so Program Files paths are not redirected to Program Files (x86).
+!define WEBDYNAMITE_POWERSHELL "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
 
 !macro WEBDYNAMITE_EMBED_LIFECYCLE_SCRIPT
   SetOutPath "$PLUGINSDIR"
@@ -20,13 +23,13 @@
 
 !macro NSIS_HOOK_PREINSTALL
   !insertmacro WEBDYNAMITE_EMBED_LIFECYCLE_SCRIPT
-  ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\wd-install-core-service.ps1" -Mode StopForUpgrade -InstallRoot "$INSTDIR"' $0
+  ExecWait '"${WEBDYNAMITE_POWERSHELL}" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\wd-install-core-service.ps1" -Mode StopForUpgrade -InstallRoot "$INSTDIR"' $0
   !insertmacro WEBDYNAMITE_ABORT_ON_FAILURE
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
   !insertmacro WEBDYNAMITE_EMBED_LIFECYCLE_SCRIPT
-  ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\wd-install-core-service.ps1" -Mode Install -InstallRoot "$INSTDIR"' $0
+  ExecWait '"${WEBDYNAMITE_POWERSHELL}" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\wd-install-core-service.ps1" -Mode Install -InstallRoot "$INSTDIR"' $0
   !insertmacro WEBDYNAMITE_ABORT_ON_FAILURE
 !macroend
 
@@ -34,6 +37,6 @@
   ; The scripts are installed as resources so the uninstaller can call them
   ; before removing the resources directory. File extraction is not attempted
   ; from the uninstaller's separate executable.
-  ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\resources\install-core-service.ps1" -Mode Uninstall -InstallRoot "$INSTDIR"' $0
+  ExecWait '"${WEBDYNAMITE_POWERSHELL}" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\resources\install-core-service.ps1" -Mode Uninstall -InstallRoot "$INSTDIR"' $0
   !insertmacro WEBDYNAMITE_ABORT_ON_FAILURE
 !macroend
