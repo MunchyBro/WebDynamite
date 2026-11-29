@@ -91,10 +91,23 @@ function Resolve-InstallPaths([string]$Root) {
     }
     $trimChars = [char[]]@([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
     $fullRoot = [IO.Path]::GetFullPath($Root).TrimEnd($trimChars)
-    $programFiles = [IO.Path]::GetFullPath($env:ProgramFiles).TrimEnd($trimChars)
-    $requiredPrefix = $programFiles + [IO.Path]::DirectorySeparatorChar
-    if (-not $fullRoot.StartsWith($requiredPrefix, [StringComparison]::OrdinalIgnoreCase)) {
-        throw "The Core Service must be installed beneath Program Files."
+    # NSIS may launch a 32-bit PowerShell host, where %ProgramFiles% is redirected
+    # to Program Files (x86). Accept either Windows-known Program Files root while
+    # still rejecting arbitrary user-writable installation directories.
+    $programFilesRoots = @($env:ProgramW6432, $env:ProgramFiles) |
+        Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
+        ForEach-Object { [IO.Path]::GetFullPath($_).TrimEnd($trimChars) } |
+        Select-Object -Unique
+    $isUnderProgramFiles = $false
+    foreach ($programFilesRoot in $programFilesRoots) {
+        $requiredPrefix = $programFilesRoot + [IO.Path]::DirectorySeparatorChar
+        if ($fullRoot.StartsWith($requiredPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+            $isUnderProgramFiles = $true
+            break
+        }
+    }
+    if (-not $isUnderProgramFiles) {
+        throw "The Core Service must be installed beneath a Windows Program Files directory."
     }
     return [pscustomobject]@{
         Root = $fullRoot
