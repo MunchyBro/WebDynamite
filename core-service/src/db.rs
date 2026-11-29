@@ -277,6 +277,18 @@ pub fn initialize(connection: &Connection) -> Result<()> {
     CREATE INDEX IF NOT EXISTS idx_build_jobs_website_created ON build_jobs(website_id, created_at DESC);
     INSERT OR IGNORE INTO schema_migrations(version) VALUES (23);")?;
 
+    // A child process owned by the previous Core Service instance cannot be
+    // assumed alive or controllable after restart. Preserve queued work, but
+    // make in-flight work explicitly recoverable instead of leaving it RUNNING.
+    connection.execute(
+        "UPDATE build_jobs
+         SET status='interrupted', phase='service_restarted',
+             error='Core Service restarted while this build was running.',
+             finished_at=CURRENT_TIMESTAMP, process_id=NULL
+         WHERE status='running'",
+        [],
+    )?;
+
     Ok(())
 }
 
@@ -306,6 +318,15 @@ mod tests {
         assert_eq!(jobs, 1);
         assert!(has_column(&connection, "build_jobs", "cancel_requested").unwrap());
         assert!(has_column(&connection, "build_jobs", "progress_percent").unwrap());
+        connection.execute("INSERT INTO websites(id,name,project_path,runtime) VALUES('w1','Website','.', 'static')", []).unwrap();
+        connection.execute("INSERT INTO build_jobs(id,website_id,program,args_json,output_dir,status,phase) VALUES
+            ('queued-1','w1','node','[]','dist','queued','queued'),
+            ('running-1','w1','node','[]','dist','running','building')", []).unwrap();
+        initialize(&connection).unwrap();
+        let queued: String = connection.query_row("SELECT status FROM build_jobs WHERE id='queued-1'", [], |row| row.get(0)).unwrap();
+        let interrupted: (String,String) = connection.query_row("SELECT status,phase FROM build_jobs WHERE id='running-1'", [], |row| Ok((row.get(0)?,row.get(1)?))).unwrap();
+        assert_eq!(queued, "queued");
+        assert_eq!(interrupted, ("interrupted".into(), "service_restarted".into()));
         let releases: i64 = connection.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='releases'", [], |row| row.get(0)).unwrap();
         assert_eq!(releases, 1);
         assert!(has_column(&connection, "releases", "file_count").unwrap());
