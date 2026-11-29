@@ -28,6 +28,8 @@ The public key is embedded into the signed desktop executable at compile time. T
 4. It Authenticode-signs the final installer and then re-generates the Tauri updater signature over those final bytes. This order matters: Authenticode signing changes the installer bytes.
 5. It publishes the installer, its Tauri `.sig`, SHA-256 checksum, and `latest.json` manifest to the GitHub Release.
 
+The updater requires the version embedded in the Tauri signature's trusted comment to match the manifest's announced version. The release workflow signs the final installer with the exact semantic version from the tag, and the client enables Tauri's `requireSignedVersion` check. This prevents a modified manifest from pairing a valid signed installer with a different version number.
+
 The stable manifest URL is `https://github.com/MunchyBro/WebDynamite/releases/latest/download/latest.json`. The manifest contains only the Windows x86-64 artifact. Tauri validates the signed artifact before the installer is launched; the manifest URL is HTTPS.
 
 ## Runtime behavior and safety
