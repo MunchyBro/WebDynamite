@@ -24,7 +24,21 @@ Assert-Contract ($desktopBuildMatch.Groups["block"].Value.Contains("tauri.releas
 $manifestMatch=[regex]::Match($workflow,'(?ms)- name: Generate signed update manifest and release checksums(?<block>.*?)(?=\r?\n      - name:|\z)')
 Assert-Contract $manifestMatch.Success "signed manifest generation step must exist"
 Assert-Contract ($manifestMatch.Groups["block"].Value.Contains('version = $version')) "manifest version must match normalized app SemVer"
-Assert-Contract (-not $manifestMatch.Groups["block"].Value.Contains('version = $env:GITHUB_REF_NAME')) "the Git tag must not be used directly as the app version"
+Assert-Contract ($manifestMatch.Groups["block"].Value -notmatch '(?m)^\s*version\s*=\s*\$env:GITHUB_REF_NAME\s*
+$requiredSteps=@("Require protected updater signing inputs","Require protected signing inputs","Build desktop executable without bundling","Sign desktop and Core Service executables","Build NSIS installer from signed executables with updater artifacts","Locate and sign final NSIS installer","Verify every release executable and publisher pin","Re-sign final Authenticode installer with version-bound Tauri updater signature","Generate signed update manifest and release checksums","Publish verified GitHub Release and updater manifest")
+$previousIndex=-1
+foreach($step in $requiredSteps){$index=$workflow.IndexOf("- name: $step",[StringComparison]::Ordinal);Assert-Contract ($index -ge 0) "release step '$step' must exist";Assert-Contract ($index -gt $previousIndex) "release step '$step' is out of security order";$previousIndex=$index}
+Assert-Contract ($workflow.Contains('"latest.json" --verify-tag')) "the signed manifest must be published"
+Assert-Contract ($workflow.Contains('WEBDYNAMITE_TAURI_SIGNING_PRIVATE_KEY_PASSWORD')) "the updater key password must be required"
+Assert-Contract ($workflow.Contains('WEBDYNAMITE_SIGNING_PFX_PASSWORD')) "the Authenticode password must be required"
+Assert-Contract ($workflow.Contains('WEBDYNAMITE_PUBLISHER_SHA256')) "the publisher pin must be required"
+Assert-Contract ($readme.Contains("all six protected secrets")) "README must describe all six production secrets"
+Assert-Contract (-not $readme.Contains("The installer is currently unsigned")) "README must not describe the production installer as unsigned"
+Assert-Contract ($releaseGuide.Contains("latest.json")) "release guide must document the updater manifest"
+Assert-Contract ($updateGuide.Contains("WEBDYNAMITE_UPDATER_PUBLIC_KEY")) "updater guide must document the public key secret"
+Assert-Contract ($acceptanceGuide.Contains("signed update")) "acceptance guide must include the signed update round trip"
+Write-Host "Production readiness contract passed: updater key injection, version binding, signing order, manifest publication, and operator documentation are consistent."
+) "the Git tag must not be used directly as the app version"
 $requiredSteps=@("Require protected updater signing inputs","Require protected signing inputs","Build desktop executable without bundling","Sign desktop and Core Service executables","Build NSIS installer from signed executables with updater artifacts","Locate and sign final NSIS installer","Verify every release executable and publisher pin","Re-sign final Authenticode installer with version-bound Tauri updater signature","Generate signed update manifest and release checksums","Publish verified GitHub Release and updater manifest")
 $previousIndex=-1
 foreach($step in $requiredSteps){$index=$workflow.IndexOf("- name: $step",[StringComparison]::Ordinal);Assert-Contract ($index -ge 0) "release step '$step' must exist";Assert-Contract ($index -gt $previousIndex) "release step '$step' is out of security order";$previousIndex=$index}
