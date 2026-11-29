@@ -7,6 +7,14 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+# NSIS can inherit PSModulePath from a PowerShell 7 parent (for example, CI).
+# Windows PowerShell 5.1 must resolve its inbox security module from its own
+# module directories; mixing PowerShell editions can load incompatible type
+# data twice and prevent Get-AuthenticodeSignature from auto-loading.
+$windowsPowerShellModules = Join-Path $env:WINDIR "System32\WindowsPowerShell\v1.0\Modules"
+$machinePowerShellModules = Join-Path $env:ProgramFiles "WindowsPowerShell\Modules"
+$env:PSModulePath = @($windowsPowerShellModules, $machinePowerShellModules) -join [IO.Path]::PathSeparator
+
 $LifecycleLogPath = Join-Path $env:TEMP ("WebDynamite-CoreService-" + $Mode + "-" + [guid]::NewGuid().ToString("N") + ".log")
 try {
     Start-Transcript -LiteralPath $LifecycleLogPath -Force | Out-Null
