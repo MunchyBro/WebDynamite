@@ -253,6 +253,30 @@ pub fn initialize(connection: &Connection) -> Result<()> {
     );
     CREATE INDEX IF NOT EXISTS idx_hosting_recovery_events_created ON hosting_recovery_events(created_at_unix_ms DESC);
     INSERT OR IGNORE INTO schema_migrations(version) VALUES (22);")?;
+    // Version 23 introduces durable build jobs. Job state is separate from the
+    // immutable build_runs history so queued/running/cancelled transitions can
+    // be tracked without weakening the existing build history contract.
+    connection.execute_batch("CREATE TABLE IF NOT EXISTS build_jobs (
+        id TEXT PRIMARY KEY NOT NULL,
+        website_id TEXT NOT NULL REFERENCES websites(id) ON DELETE CASCADE,
+        program TEXT NOT NULL,
+        args_json TEXT NOT NULL,
+        output_dir TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('queued','running','success','failed','cancelled','interrupted')),
+        phase TEXT NOT NULL DEFAULT 'queued',
+        progress_percent INTEGER NOT NULL DEFAULT 0 CHECK (progress_percent BETWEEN 0 AND 100),
+        log_path TEXT,
+        error TEXT,
+        cancel_requested INTEGER NOT NULL DEFAULT 0 CHECK (cancel_requested IN (0,1)),
+        process_id INTEGER,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        started_at TEXT,
+        finished_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_build_jobs_queue ON build_jobs(status, created_at, id);
+    CREATE INDEX IF NOT EXISTS idx_build_jobs_website_created ON build_jobs(website_id, created_at DESC);
+    INSERT OR IGNORE INTO schema_migrations(version) VALUES (23);")?;
+
     Ok(())
 }
 
@@ -266,7 +290,7 @@ mod tests {
         initialize(&connection).unwrap();
         initialize(&connection).unwrap();
         let version: i64 = connection.query_row("SELECT MAX(version) FROM schema_migrations", [], |row| row.get(0)).unwrap();
-        assert_eq!(version, 22);
+        assert_eq!(version, 23);
         assert!(has_column(&connection, "websites", "start_command").unwrap());
         assert!(has_column(&connection, "websites", "port").unwrap());
         assert!(has_column(&connection, "websites", "lan_enabled").unwrap());
@@ -278,6 +302,10 @@ mod tests {
         assert_eq!(profiles, 1);
         let runs: i64 = connection.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='build_runs'", [], |row| row.get(0)).unwrap();
         assert_eq!(runs, 1);
+        let jobs: i64 = connection.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='build_jobs'", [], |row| row.get(0)).unwrap();
+        assert_eq!(jobs, 1);
+        assert!(has_column(&connection, "build_jobs", "cancel_requested").unwrap());
+        assert!(has_column(&connection, "build_jobs", "progress_percent").unwrap());
         let releases: i64 = connection.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='releases'", [], |row| row.get(0)).unwrap();
         assert_eq!(releases, 1);
         assert!(has_column(&connection, "releases", "file_count").unwrap());
