@@ -12,6 +12,9 @@
   File /oname=manage-core-service.ps1 "${WEBDYNAMITE_HOOK_DIR}\..\..\scripts\windows\manage-core-service.ps1"
   File /oname=provision-service-layout.ps1 "${WEBDYNAMITE_HOOK_DIR}\..\..\scripts\windows\provision-service-layout.ps1"
   File /oname=provision-trusted-service-config.ps1 "${WEBDYNAMITE_HOOK_DIR}\..\..\scripts\windows\provision-trusted-service-config.ps1"
+  ; File extraction changes NSIS $OUTDIR. Restore the application destination
+  ; before Tauri copies the desktop executable and bundled resources.
+  SetOutPath "$INSTDIR"
 !macroend
 
 !macro WEBDYNAMITE_ABORT_ON_FAILURE
