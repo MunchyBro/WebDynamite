@@ -34,12 +34,12 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "../target/release/webdynamite-core.exe": "webdynamite-core.exe",
-      "../scripts/windows/install-core-service.ps1": "install-core-service.ps1",
-      "../scripts/windows/manage-core-service.ps1": "manage-core-service.ps1",
-      "../scripts/windows/provision-service-layout.ps1": "provision-service-layout.ps1",
-      "../scripts/windows/provision-trusted-service-config.ps1": "provision-trusted-service-config.ps1",
-      "resources/publisher.sha256": "webdynamite-publisher.sha256"
+      "../target/release/webdynamite-core.exe": "resources/webdynamite-core.exe",
+      "../scripts/windows/install-core-service.ps1": "resources/install-core-service.ps1",
+      "../scripts/windows/manage-core-service.ps1": "resources/manage-core-service.ps1",
+      "../scripts/windows/provision-service-layout.ps1": "resources/provision-service-layout.ps1",
+      "../scripts/windows/provision-trusted-service-config.ps1": "resources/provision-trusted-service-config.ps1",
+      "resources/publisher.sha256": "resources/webdynamite-publisher.sha256"
     },
     "windows": {
       "nsis": {
