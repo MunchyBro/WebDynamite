@@ -115,6 +115,16 @@ jobs:
           }
           git merge-base --is-ancestor $env:GITHUB_SHA origin/main
           if ($LASTEXITCODE -ne 0) { throw "Refusing to release a tag that is not reachable from main." }
+      - name: Set release version from the validated tag
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          npm version --no-git-tag-version --allow-same-version $version
+          if ($LASTEXITCODE -ne 0) { throw "Could not set the frontend package version to $version." }
+          $configPath = "src-tauri/tauri.conf.json"
+          $config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+          $config.version = $version
+          $config | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $configPath -Encoding utf8
       - name: Require protected signing inputs
         shell: pwsh
         env:

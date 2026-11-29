@@ -795,18 +795,20 @@ async fn install_app_update(
     let downloaded = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
     let progress_counter = downloaded.clone();
     let finish_counter = downloaded.clone();
+    let progress_channel = on_event.clone();
+    let finish_channel = on_event;
     update.download_and_install(
         move |chunk_length, content_length| {
             let total = progress_counter.fetch_add(chunk_length as u64, std::sync::atomic::Ordering::Relaxed)
                 .saturating_add(chunk_length as u64);
-            let _ = on_event.send(UpdateProgress {
+            let _ = progress_channel.send(UpdateProgress {
                 downloaded: total,
                 content_length: content_length.map(|length| length as u64),
                 finished: false,
             });
         },
         move || {
-            let _ = on_event.send(UpdateProgress {
+            let _ = finish_channel.send(UpdateProgress {
                 downloaded: finish_counter.load(std::sync::atomic::Ordering::Relaxed),
                 content_length: None,
                 finished: true,
