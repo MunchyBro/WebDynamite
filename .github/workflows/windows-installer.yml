@@ -13,6 +13,9 @@ on:
       - "docs/WINDOWS-SERVICE-INSTALL-PROVISIONING.md"
       - "docs/WINDOWS-DESKTOP-SERVICE-IPC.md"
       - "docs/WINDOWS-CODE-SIGNING.md"
+      - "docs/PRODUCTION-UPDATES.md"
+      - "docs/PRODUCTION-READINESS-ACCEPTANCE.md"
+      - "docs/RELEASING.md"
       - "README.md"
       - "package.json"
       - "package-lock.json"
@@ -36,6 +39,9 @@ jobs:
           node-version: 22
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
+      - name: Validate production release and updater contract
+        shell: pwsh
+        run: ./scripts/windows/test-production-readiness.ps1 -SelfTest
       - name: Validate service provisioning contract
         shell: pwsh
         run: ./scripts/windows/provision-service-layout.ps1 -Mode SelfTest
@@ -107,6 +113,9 @@ jobs:
           node-version: 22
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
+      - name: Validate production release and updater contract
+        shell: pwsh
+        run: ./scripts/windows/test-production-readiness.ps1 -SelfTest
       - name: Require a semantic version tag on main
         shell: pwsh
         run: |
@@ -172,6 +181,9 @@ jobs:
       - name: Build Core Service
         run: cargo build --release --manifest-path core-service/Cargo.toml
       - name: Build desktop executable without bundling
+        shell: pwsh
+        env:
+          WEBDYNAMITE_UPDATER_PUBLIC_KEY: ${{ secrets.WEBDYNAMITE_UPDATER_PUBLIC_KEY }}
         run: npm run tauri -- build --no-bundle --config src-tauri/tauri.release.conf.json
       - name: Sign desktop and Core Service executables
         shell: pwsh
@@ -230,13 +242,14 @@ jobs:
         env:
           INSTALLER_PATH: ${{ steps.sign-installer.outputs.installer }}
         run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
           $signaturePath = "$env:INSTALLER_PATH.sig"
           $signature = (Get-Content -LiteralPath $signaturePath -Raw).Trim()
           $installerName = Split-Path -Leaf $env:INSTALLER_PATH
           $assetUrl = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:GITHUB_REF_NAME/$installerName"
           $manifest = @{
-            version = $env:GITHUB_REF_NAME
-            notes = "WebDynamite $env:GITHUB_REF_NAME"
+            version = $version
+            notes = "WebDynamite $version"
             pub_date = (Get-Date).ToUniversalTime().ToString("o")
             platforms = @{
               "windows-x86_64" = @{

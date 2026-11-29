@@ -1,28 +1,37 @@
 # Windows releases
 
-WebDynamite builds a Windows NSIS installer through the **Windows Installer** GitHub Actions workflow.
+WebDynamite builds a Windows NSIS installer through the **Windows Installer** GitHub Actions workflow. The workflow has two deliberately separate paths.
 
-## Build an installer manually
+## Engineering installer
 
-1. Open **Actions → Windows Installer** in the GitHub repository.
-2. Select **Run workflow** on the default branch.
-3. Wait for the Windows build to finish.
-4. Download the WebDynamite-Windows-Installer artifact from the completed run.
+Pull requests and manual workflow dispatches build an unsigned engineering installer and upload it as a temporary Actions artifact. It is intended for development and lifecycle CI only. It does not register or activate the privileged Windows Core Service and must not be distributed as a production release.
 
-The workflow builds the Core Service first so Tauri can bundle webdynamite-core.exe into the desktop application.
+## Signed production release
 
-## Publish a versioned release
+A semantic version tag (vMAJOR.MINOR.PATCH, optionally with a prerelease suffix) that points to a commit reachable from main starts the protected production-release job.
 
-Push a version tag such as v0.1.0. The workflow builds the installer, uploads it as a workflow artifact, and attaches the installer to a GitHub Release with generated release notes.
+Before tagging a release, configure all six secrets in the GitHub production-release environment:
 
-Keep the tag version aligned with the application versions in package.json, src-tauri/Cargo.toml, and src-tauri/tauri.conf.json.
+**Windows Authenticode signing**
+- WEBDYNAMITE_SIGNING_PFX_BASE64
+- WEBDYNAMITE_SIGNING_PFX_PASSWORD
+- WEBDYNAMITE_PUBLISHER_SHA256
 
-## Signing status
+**Tauri updater signing**
+- WEBDYNAMITE_TAURI_SIGNING_PRIVATE_KEY
+- WEBDYNAMITE_TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+- WEBDYNAMITE_UPDATER_PUBLIC_KEY
 
-Installers produced by the current workflow are **unsigned**. Do not treat an unsigned installer as a production-trustworthy distribution. Phase 118 adds preflight validation for a real Authenticode Code Signing certificate and its pinned SHA-256 identity, but it does not yet sign the desktop executable, Core Service, or installer. The release pipeline must not be considered production-ready until all three signing stages, timestamping, and signature verification are implemented and tested.
+The Authenticode certificate must be a valid code-signing certificate with a trusted chain and timestamping support. The SHA-256 pin must identify the exact publisher certificate. The Tauri updater keypair is separate: the public key is embedded into the desktop executable at compile time, and the private key signs the final installer bytes. Never commit private keys, PFX files, or passwords.
 
-See WINDOWS-CODE-SIGNING.md for certificate requirements, pin calculation, preflight validation, and protected CI secret names. Never commit certificate files or passwords to the repository.
+The production workflow fails closed when a required secret is missing or invalid. It validates the tag and its ancestry, compiles the desktop application with the updater public key, signs the desktop and Core Service executables, builds the NSIS updater artifact, signs the final installer with Authenticode, verifies the publisher identity, then creates a version-bound Tauri updater signature over those final installer bytes. It publishes the installer, .sig, SHA256SUMS.txt, and latest.json together.
 
-## Current scope
+The Tauri manifest version is the normalized application SemVer (without the Git tag's leading v); the download URL still uses the exact Git tag. The signed version is checked by clients with requireSignedVersion.
 
-This workflow packages the current Windows desktop build and bundled Core Service. It does not yet provide an auto-updater, signed installer, notarization, or a tested upgrade/migration path between installed versions.
+See [Windows code signing](WINDOWS-CODE-SIGNING.md) and [Production updates](PRODUCTION-UPDATES.md) for key setup and release details.
+
+## Required acceptance before production claims
+
+A green CI run proves the engineering build, Windows installer lifecycle, and static release-contract checks. It does not prove that protected production secrets are configured or that a signed update succeeds on a real machine.
+
+Before calling the release process production-ready, complete the [Production readiness acceptance](PRODUCTION-READINESS-ACCEPTANCE.md) checklist on a clean Windows VM with a previously installed signed version. Keep the release environment protected with required reviewers where available. Do not distribute engineering artifacts as production installers.
